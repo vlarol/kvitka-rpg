@@ -1,6 +1,6 @@
 // РІВЕНЬ 2 · «ХАНАН» — висадка на планету. Дані підставляються замість рівня 1 (див. js/levels.js).
 // Таємні цілі тут НЕ зберігаються: репозиторій публічний.
-import { ROOMS, CHAR_BY_ID, prepRoom } from './data.js?v=202611291253';
+import { ROOMS, CHAR_BY_ID, prepRoom } from './data.js?v=202611291311';
 
 const L1 = id => CHAR_BY_ID[id];
 
@@ -89,8 +89,8 @@ export const EVENTS = [
   'Драглина біля озер хитається під ногами. Перевірка Швидкості.'
 ];
 
-const R = id => `assets/rooms/${id}.jpg?v=202611291253`;
-export const SLIDES = ['01', '02', '03', '04', '05'].map(n => `assets/intro2/${n}.jpg?v=202611291253`);
+const R = id => `assets/rooms/${id}.jpg?v=202611291311`;
+export const SLIDES = ['01', '02', '03', '04', '05'].map(n => `assets/intro2/${n}.jpg?v=202611291311`);
 
 export const CAMPAIGN = {
   title: 'Ханан: подих Квітки',

@@ -1,13 +1,13 @@
-import { createStore } from './store.js?v=202611291253';
+import { createStore } from './store.js?v=202611291311';
 import {
   CHARACTERS, CHAR_BY_ID, ROOMS, ROOM_BY_ID, STAT_LABELS, SAVE_LABELS,
   PANIC_TABLE, WOUND_TABLE, EVENTS, GRETA_MODES, O2_START, initialChars,
   ROOM_LINKS, ROBOTS, ROBOT_BY_ID, XT2_HINTS
-} from './data.js?v=202611291253';
-import { CAMPAIGN, THREAT_STAGES, OBJECTIVES, OBJ_BY_ID, ROUND_EVENTS, GRETA_LINES, LONG_ACTIONS, INTRO_SLIDES, ENDINGS, sceneImg } from './campaign.js?v=202611291253';
-import { applyLevel, currentLevel, LEVELS, L2_OFF, L2_START_TEXT } from './levels.js?v=202611291253';
+} from './data.js?v=202611291311';
+import { CAMPAIGN, THREAT_STAGES, OBJECTIVES, OBJ_BY_ID, ROUND_EVENTS, GRETA_LINES, LONG_ACTIONS, INTRO_SLIDES, ENDINGS, sceneImg } from './campaign.js?v=202611291311';
+import { applyLevel, currentLevel, LEVELS, L2_OFF, L2_START_TEXT } from './levels.js?v=202611291311';
 
-const VERSION = '202611291253';
+const VERSION = '202611291311';
 // ---------- утиліти ----------
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -213,7 +213,7 @@ function mapHTML(clickable, kind = mapKind()) {
   const outside = ROOM_BY_ID.OUT && kind === 'ship' ? ROOM_BY_ID.OUT.rects[0] : null;
   const planet = kind === 'planet';
   const switcher = planetLevel() && clickable ? `<div class="mapkinds"><button class="tog ${planet ? 'on' : ''}" data-act="mapKind" data-k="planet">ПЛАНЕТА ХАНАН</button><button class="tog ${planet ? '' : 'on'}" data-act="mapKind" data-k="ship">КОРАБЕЛЬ STS-187</button></div>` : '';
-  return `${switcher}<div class="map ${planet ? 'planet' : ''}"><img src="${planet ? 'assets/planet.jpg?v=202611291253' : 'assets/ship.png'}" alt="${planet ? 'Мапа планети Ханан' : 'Схема корабля STS-187'}">${rooms}
+  return `${switcher}<div class="map ${planet ? 'planet' : ''}"><img src="${planet ? 'assets/planet.jpg?v=202611291311' : 'assets/ship.png'}" alt="${planet ? 'Мапа планети Ханан' : 'Схема корабля STS-187'}">${rooms}
     ${outside ? `<div class="outside-label" style="left:${outside[0]}%;top:${outside[1] + outside[3] + 0.5}%">ЗОВНІ</div>` : ''}${tokens}</div>
     <div class="map-hint">${clickable ? (IS_GM_PAGE ? (UI.gmSel ? 'Обрано ' + CHAR_BY_ID[UI.gmSel].name + ': клік по кімнаті переміщує персонажа. Клікніть персонажа ще раз, щоб зняти вибір' : 'Клік по кімнаті — подивитися локацію. Щоб перемістити персонажа, спершу оберіть його (фішку або картку)') : (turnId() && turnId() !== myCharId() ? 'Зараз хід ' + CHAR_BY_ID[turnId()].name + ' — переходити можна у свій хід' : 'Клікніть кімнату, щоб перейти. Інших видно, лише коли ви в одній кімнаті')) : ''}</div>`;
 }
@@ -1353,7 +1353,7 @@ async function applyRound(p) {
   cut.push({ id: p.ev.id || 'e06', img: p.ev.img || null, title: `КІНЕЦЬ КОЛА ${p.round}`, text: p.ev.text, kind: 'event' });
   for (const lr of [p.lockRoom, p.randLock].filter(Boolean)) cut.push({ id: 'lock', title: 'ҐРЕТА ЗАЧИНЯЄ ДВЕРІ', text: `${lr} · ${ROOM_BY_ID[lr].name} — закрито до кінця наступного кола.`, kind: 'bad' });
   const who = p.sayWho || 'ҐРЕТА';
-  cut.push({ id: 'greta', img: who === 'КВІТКА' ? 'assets/rooms/P7.jpg?v=202611291253' : null, title: who, text: p.say, kind: 'greta' });
+  cut.push({ id: 'greta', img: who === 'КВІТКА' ? 'assets/rooms/P7.jpg?v=202611291311' : null, title: who, text: p.say, kind: 'greta' });
   await store.push('game/log', { uid: store.uid, who: `Коло ${p.round}`, text: p.ev.text, kind: 'event' });
   // стрес від події
   const order = seatedOrder();
@@ -1417,9 +1417,21 @@ async function setTurnTo(id) {
   await store.push('game/log', { uid: store.uid, who: 'Хід', charId: id, text: `${c.name} (${S.seats[id] ? S.seats[id].name : '—'})`, kind: 'turn' });
 }
 
+// Запис кількох гілок game/* ведучим. Якщо пакетний запис не пройшов правила бази — пишемо кожну гілку окремо,
+// щоб решта застосувалася, а помилка назвала саме ту гілку, яку не пустило.
+async function gmWrite(obj) {
+  try { await store.update('game', obj); return; }
+  catch (e) { if (!/PERMISSION/i.test(e.message)) throw e; console.warn('пакетний запис не пройшов, пишу по гілках', e); }
+  const bad = [];
+  for (const [k, v] of Object.entries(obj)) {
+    try { if (v === null) await store.remove('game/' + k); else await store.set('game/' + k, v); }
+    catch (e) { bad.push(k); console.error('game/' + k, e); }
+  }
+  if (bad.length) throw new Error(`PERMISSION_DENIED · не записано: ${bad.map(k => 'game/' + k).join(', ')} · uid ${(store.uid || '').slice(0, 6)}`);
+}
 async function gmReset() {
   const level = currentLevel();
-  await store.update('game', {
+  await gmWrite({
     chars: initialChars(), seats: null, log: null,
     goals: null, chat: null, requests: null, seatcodes: null, 'gm/itemsFound': null,
     state: { o2: O2_START, mode: 'assist', cutscene: null, greta: null, started: Date.now(), phase: 'setup', open: false, engine: UI.tabId, autopilot: level === 2 ? false : true, turnSec: CAMPAIGN.turnSec, level, off: level === 2 ? Object.fromEntries(L2_OFF.map(id => [id, true])) : null }
@@ -1440,7 +1452,7 @@ async function goLevel(n) {
   }
   const off = n === 2 ? Object.fromEntries(L2_OFF.map(id => [id, true])) : null;
   const slides = n === 2 ? [{ id: 'l2', img: INTRO_SLIDES[0], title: 'РІВЕНЬ 2 · ПЛАНЕТА ХАНАН', text: L2_START_TEXT, kind: 'event' }] : [{ id: 'win', title: 'РІВЕНЬ 1 · КОРАБЕЛЬ', text: 'Знову на борту STS-187.', kind: 'event' }];
-  await store.update('game', {
+  await gmWrite({
     chars: fresh, seats: Object.keys(keepSeats).length ? keepSeats : null, goals: null, requests: null, secrets: null,
     'gm/itemsFound': null,
     state: { ...ST(), level: n, phase: 'setup', turn: null, round: 1, threat: 0, robots: null, locks: null, tempLocks: null, proposal: null,
@@ -1469,7 +1481,7 @@ async function bootGM() {
     }
   }
   S.isAdmin = true;
-  try { S.items = (await import('./gm-items.js?v=202611291253')).ITEMS; } catch (e) { console.warn('items', e); S.items = []; }
+  try { S.items = (await import('./gm-items.js?v=202611291311')).ITEMS; } catch (e) { console.warn('items', e); S.items = []; }
   subs.push(store.on('game/state', v => { S.state = v; levelSync(); renderGM(); musicSync(); }));
   subs.push(store.on('game/seats', v => { S.seats = v || {}; if ($('#gmRoot')) renderCrew(); }));
   subs.push(store.on('game/chars', v => { S.chars = v || {}; if ($('#gmRoot')) { renderMain(); renderCrew(); } }));
@@ -1733,7 +1745,7 @@ const actions = {
       { id: `t${lvl}`, img: sg.img || null, title: `${CAMPAIGN.threatLabel} ${lvl} / ${CAMPAIGN.threatMax}`, text: sg.text, kind: 'bad' },
       { id: ev.id, img: ev.img || null, title: 'КІНЕЦЬ КОЛА (ТЕСТ)', text: ev.text, kind: 'event' },
       ...(currentLevel() === 1 ? [{ id: 'lock', title: 'ҐРЕТА ЗАЧИНЯЄ ДВЕРІ', text: 'A2 · Столова і спортзал — закрито до кінця наступного кола.', kind: 'bad' }] : []),
-      { id: 'greta', img: gl[2] === 'КВІТКА' ? 'assets/rooms/P7.jpg?v=202611291253' : null, title: gl[2] || 'ҐРЕТА', text: gl[1][0], kind: 'greta' }] } });
+      { id: 'greta', img: gl[2] === 'КВІТКА' ? 'assets/rooms/P7.jpg?v=202611291311' : null, title: gl[2] || 'ҐРЕТА', text: gl[1][0], kind: 'greta' }] } });
     toast('Тестову кат-сцену показано гравцям', true);
   },
   async rcReplay() { const rc = ST().roundCut; if (rc) await store.update('game/state/roundCut', { ts: Date.now() }); },
@@ -1850,7 +1862,7 @@ const actions = {
   async clearLog() {
     if (!UI.clearLogArm) { UI.clearLogArm = true; renderGMControls(); setTimeout(() => { UI.clearLogArm = false; renderGMControls(); }, 4000); return; }
     UI.clearLogArm = false;
-    await store.update('game', { log: null, 'gm/log': null });
+    await gmWrite({ log: null, 'gm/log': null });
     await store.push('game/log', { uid: store.uid, who: 'Ґрета', text: 'Журнал очищено.', kind: 'system' });
     toast('Журнал очищено', true);
   },

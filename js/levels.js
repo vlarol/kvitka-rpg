@@ -1,7 +1,7 @@
 // Перемикання рівнів: дані рівня підставляються в ті самі об'єкти, які імпортує app.js.
-import * as D from './data.js?v=202611291253';
-import * as C from './campaign.js?v=202611291253';
-import * as L2 from './level2.js?v=202611291253';
+import * as D from './data.js?v=202611291311';
+import * as C from './campaign.js?v=202611291311';
+import * as L2 from './level2.js?v=202611291311';
 
 const copy = o => JSON.parse(JSON.stringify(o));
 // Знімок рівня 1 (як він описаний у data.js / campaign.js)

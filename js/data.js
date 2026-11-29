@@ -98,7 +98,7 @@ export function prepRoom(r, access, hard) {
   r.access = access[r.id] || 'all';
   r.hard = hard.includes(r.id);
   r.map = r.map || 'ship';
-  r.imgs = (r.imgs || []).map(f => f.includes('/') ? f : `assets/rooms/${f}.jpg?v=202611291253`);   // ?v= оновлює tools/bump.sh, щоб браузер узяв нову картинку
+  r.imgs = (r.imgs || []).map(f => f.includes('/') ? f : `assets/rooms/${f}.jpg?v=202611291311`);   // ?v= оновлює tools/bump.sh, щоб браузер узяв нову картинку
   if (!r.anchor) { const [l, t, w, h] = r.rects[0]; r.anchor = [l + w / 2, t + h / 2]; }
   return r;
 }
