@@ -1,12 +1,13 @@
-import { createStore } from './store.js?v=202611221511';
+import { createStore } from './store.js?v=202611291253';
 import {
   CHARACTERS, CHAR_BY_ID, ROOMS, ROOM_BY_ID, STAT_LABELS, SAVE_LABELS,
   PANIC_TABLE, WOUND_TABLE, EVENTS, GRETA_MODES, O2_START, initialChars,
   ROOM_LINKS, ROBOTS, ROBOT_BY_ID, XT2_HINTS
-} from './data.js?v=202611221511';
-import { CAMPAIGN, THREAT_STAGES, OBJECTIVES, OBJ_BY_ID, ROUND_EVENTS, GRETA_LINES, LONG_ACTIONS, INTRO_SLIDES, sceneImg } from './campaign.js?v=202611221511';
+} from './data.js?v=202611291253';
+import { CAMPAIGN, THREAT_STAGES, OBJECTIVES, OBJ_BY_ID, ROUND_EVENTS, GRETA_LINES, LONG_ACTIONS, INTRO_SLIDES, ENDINGS, sceneImg } from './campaign.js?v=202611291253';
+import { applyLevel, currentLevel, LEVELS, L2_OFF, L2_START_TEXT } from './levels.js?v=202611291253';
 
-const VERSION = '202611221511';
+const VERSION = '202611291253';
 // ---------- утиліти ----------
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -31,9 +32,19 @@ const UI = {
 const subs = [];
 
 function myCharId() {
-  for (const [id, seat] of Object.entries(S.seats || {})) if (seat && seat.uid === store.uid) return id;
+  for (const [id, seat] of Object.entries(S.seats || {})) if (seat && seat.uid === store.uid && CHAR_BY_ID[id]) return id;
   return null;
 }
+// Персонаж за id; для старих записів з іншого рівня — заглушка, щоб нічого не падало
+const CN = id => CHAR_BY_ID[id] || { id, name: id || '?', color: '#888', skills: [], stats: {}, saves: {} };
+// Рівень гри (1 — корабель, 2 — планета) береться з game/state.level
+function levelSync() {
+  if (!applyLevel((S.state && S.state.level) || 1)) return false;
+  UI.mainKey = null; UI.joinKey = null; UI.watchKey = null; UI.mapKind = null; UI.gmView = null; UI.gmSel = null; UI.pick = null; UI.imgIdx = 0;
+  UI.view = IS_GM_PAGE ? 'map' : 'loc';
+  return true;
+}
+const planetLevel = () => ROOMS.some(r => r.map === 'planet');
 
 // ---------- кістки ----------
 function evalCheck(r, target) {
@@ -139,6 +150,7 @@ function ringHTML(mode) {
 }
 
 function o2HTML() {
+  if (!CAMPAIGN.o2) return '';
   const m = S.state ? S.state.o2 ?? O2_START : O2_START;
   const segs = Math.min(12, Math.ceil(m / 30));
   const crit = m <= 120;
@@ -154,7 +166,13 @@ function portraitHTML(c, cls = '') {
   </div>`;
 }
 
-function mapHTML(clickable) {
+function roomMap(rid) { const r = ROOM_BY_ID[rid]; return (r && r.map) || 'ship'; }
+function mapKind() {
+  if (!planetLevel()) return 'ship';
+  if (UI.mapKind) return UI.mapKind;
+  return roomMap(currentRoom());
+}
+function mapHTML(clickable, kind = mapKind()) {
   const tokensByRoom = {};
   for (const c of CHARACTERS) {
     const st = S.chars[c.id]; if (!st || isOff(c.id)) continue;
@@ -169,6 +187,7 @@ function mapHTML(clickable) {
   const me = myCharId();
   let rooms = '';
   for (const r of ROOMS) {
+    if ((r.map || 'ship') !== kind) continue;
     for (const [l, t, w, h] of r.rects) {
       const locked = !IS_GM_PAGE && myCharId() && !canEnter(myCharId(), r.id);
       rooms += `<button class="room ${r.outside ? 'outside' : ''} ${locked ? 'locked' : ''}" style="left:${l}%;top:${t}%;width:${w}%;height:${h}%" data-act="${clickable ? 'room' : ''}" data-room="${r.id}" title="${esc(r.id + ' — ' + r.name)}"></button>`;
@@ -176,7 +195,7 @@ function mapHTML(clickable) {
   }
   let tokens = '';
   for (const [rid, list] of Object.entries(tokensByRoom)) {
-    const r = ROOM_BY_ID[rid]; if (!r) continue;
+    const r = ROOM_BY_ID[rid]; if (!r || (r.map || 'ship') !== kind) continue;
     list.forEach((c, i) => {
       const x = r.anchor[0] + (i - (list.length - 1) / 2) * 2.4;
       const y = r.anchor[1];
@@ -187,13 +206,15 @@ function mapHTML(clickable) {
   const rb = ST().robots || {};
   const myLoc = !IS_GM_PAGE && myCharId() && S.chars[myCharId()] ? S.chars[myCharId()].loc : null;
   ROBOTS.forEach((ro, i) => {
-    const pos = rb[ro.id]; if (!pos) return; const r = ROOM_BY_ID[pos.loc]; if (!r) return;
+    const pos = rb[ro.id]; if (!pos) return; const r = ROOM_BY_ID[pos.loc]; if (!r || (r.map || 'ship') !== kind) return;
     if (!IS_GM_PAGE && !IS_WATCH && pos.loc !== myLoc) return;
     tokens += `<div class="robot-token ${ro.type}" style="left:${r.anchor[0] + 1.6 + (i % 2) * 1.4}%;top:${r.anchor[1] - 2.2}%" title="${esc(ro.name)}">${ro.type === 'xt2' ? '2' : '3'}</div>`;
   });
-  const outside = ROOM_BY_ID.OUT.rects[0];
-  return `<div class="map"><img src="assets/ship.png" alt="Схема корабля STS-187">${rooms}
-    <div class="outside-label" style="left:${outside[0]}%;top:${outside[1] + outside[3] + 0.5}%">ЗОВНІ</div>${tokens}</div>
+  const outside = ROOM_BY_ID.OUT && kind === 'ship' ? ROOM_BY_ID.OUT.rects[0] : null;
+  const planet = kind === 'planet';
+  const switcher = planetLevel() && clickable ? `<div class="mapkinds"><button class="tog ${planet ? 'on' : ''}" data-act="mapKind" data-k="planet">ПЛАНЕТА ХАНАН</button><button class="tog ${planet ? '' : 'on'}" data-act="mapKind" data-k="ship">КОРАБЕЛЬ STS-187</button></div>` : '';
+  return `${switcher}<div class="map ${planet ? 'planet' : ''}"><img src="${planet ? 'assets/planet.jpg?v=202611291253' : 'assets/ship.png'}" alt="${planet ? 'Мапа планети Ханан' : 'Схема корабля STS-187'}">${rooms}
+    ${outside ? `<div class="outside-label" style="left:${outside[0]}%;top:${outside[1] + outside[3] + 0.5}%">ЗОВНІ</div>` : ''}${tokens}</div>
     <div class="map-hint">${clickable ? (IS_GM_PAGE ? (UI.gmSel ? 'Обрано ' + CHAR_BY_ID[UI.gmSel].name + ': клік по кімнаті переміщує персонажа. Клікніть персонажа ще раз, щоб зняти вибір' : 'Клік по кімнаті — подивитися локацію. Щоб перемістити персонажа, спершу оберіть його (фішку або картку)') : (turnId() && turnId() !== myCharId() ? 'Зараз хід ' + CHAR_BY_ID[turnId()].name + ' — переходити можна у свій хід' : 'Клікніть кімнату, щоб перейти. Інших видно, лише коли ви в одній кімнаті')) : ''}</div>`;
 }
 
@@ -279,7 +300,7 @@ function threatHTML() {
   const t = threatLevel(); const max = CAMPAIGN.threatMax;
   let bar = '';
   for (let i = 1; i <= max; i++) bar += `<i class="${i <= t ? 'on' : ''}"></i>`;
-  return `<div class="threat ${t >= 7 ? 'crit' : ''}" title="Контроль Ґрети"><span class="lbl">КОНТРОЛЬ ҐРЕТИ</span><span class="bar">${bar}</span><b>${t}/${max}</b></div>
+  return `<div class="threat ${t >= 7 ? 'crit' : ''}" title="${esc(CAMPAIGN.threatLabel)}"><span class="lbl">${esc(CAMPAIGN.threatLabel)}</span><span class="bar">${bar}</span><b>${t}/${max}</b></div>
     <div class="roundno"><span class="lbl">КОЛО</span><b>${ST().round || 1}</b></div>`;
 }
 function timerLeft() {
@@ -289,31 +310,39 @@ function timerLeft() {
   return Math.max(0, Math.ceil((st.turnSec || CAMPAIGN.turnSec) - (now - st.turnStart) / 1000));
 }
 function fmtSec(t) { return `${Math.floor(t / 60)}:${pad2(t % 60)}`; }
-function availableObjective(rid) {
-  const o = OBJECTIVES.find(x => x.room === rid);
-  if (!o) return null;
+const objRooms = o => o.rooms || [o.room];
+function objState(o) {
   const g = S.goals || {};
   if ((g[o.id] || 0) >= o.need) return { o, done: true };
-  if (o.final && !OBJECTIVES.filter(x => !x.final).every(x => (g[x.id] || 0) >= x.need)) return { o, locked: true };
+  if (o.final && !OBJECTIVES.filter(x => !x.final).every(x => (g[x.id] || 0) >= x.need)) return { o, locked: 'Спершу виконайте три інші цілі.' };
+  if (o.requires && (g[o.requires] || 0) < (OBJ_BY_ID[o.requires] || {}).need) return { o, locked: `Спершу: «${OBJ_BY_ID[o.requires].title}».` };
   return { o };
+}
+function availableObjective(rid, oid) {
+  const o = oid ? OBJ_BY_ID[oid] : OBJECTIVES.find(x => objRooms(x).includes(rid));
+  return o && objRooms(o).includes(rid) ? objState(o) : null;
 }
 function objectiveHTML(rid) {
   if (IS_GM_PAGE || !ST().phase || ST().phase === 'setup') return '';
-  const a = availableObjective(rid); if (!a) return '';
-  const g = (S.goals || {})[a.o.id] || 0;
-  if (a.done) return `<div class="objective done"><small>ЦІЛЬ ЕКІПАЖУ · ВИКОНАНО</small><b>${esc(a.o.title)}</b></div>`;
-  if (a.locked) return `<div class="objective"><small>ЦІЛЬ ЕКІПАЖУ</small><b>${esc(a.o.title)}</b><span>Спершу виконайте три інші цілі.</span></div>`;
-  return `<div class="objective"><small>ЦІЛЬ ЕКІПАЖУ · ${g}/${a.o.need}</small><b>${esc(a.o.title)}</b><span>${esc(a.o.desc)}</span>
-    <button class="primary small" data-act="objective" data-o="${a.o.id}">СПРОБУВАТИ · 1 ДІЯ</button></div>`;
+  const list = OBJECTIVES.filter(o => objRooms(o).includes(rid)).map(objState);
+  if (!list.length) return '';
+  return `<div class="objectives">${list.map(a => {
+    const g = (S.goals || {})[a.o.id] || 0;
+    if (a.done) return `<div class="objective done"><small>ЦІЛЬ ЕКІПАЖУ · ВИКОНАНО</small><b>${esc(a.o.title)}</b></div>`;
+    if (a.locked) return `<div class="objective"><small>ЦІЛЬ ЕКІПАЖУ</small><b>${esc(a.o.title)}</b><span>${esc(a.locked)}</span></div>`;
+    return `<div class="objective"><small>ЦІЛЬ ЕКІПАЖУ · ${g}/${a.o.need}</small><b>${esc(a.o.title)}</b><span>${esc(a.o.desc)}</span>
+      <button class="primary small" data-act="objective" data-o="${a.o.id}">СПРОБУВАТИ · 1 ДІЯ</button></div>`;
+  }).join('')}</div>`;
 }
 function endScreen() {
   const ph = ST().phase; const el = $('#endScreen');
   if (!el) return;
   if (ph !== 'won' && ph !== 'lost') { el.innerHTML = ''; return; }
   const won = ph === 'won';
-  const bg = sceneImg(ST().endScene || (won ? 'win' : 'lose'));
-  el.innerHTML = `<div class="endscreen ${won ? 'won' : 'lost'}" style="--bg:url('${bg}')"><small>${won ? 'ЕКІПАЖ ПЕРЕМІГ' : 'ҐРЕТА ПЕРЕМОГЛА'}</small>
-    <h1>${won ? 'РУЧНЕ КЕРУВАННЯ' : 'ПОВНИЙ КОНТРОЛЬ'}</h1>
+  const st = ST();
+  const bg = new URL(st.endImg || sceneImg(st.endScene || (won ? 'win' : 'lose')), location.href).href;   // абсолютна адреса: інакше CSS шукає картинку в папці css/
+  el.innerHTML = `<div class="endscreen ${won ? 'won' : 'lost'}" style="--bg:url('${bg}')"><small>${esc(st.endSub || (won ? 'ЕКІПАЖ ПЕРЕМІГ' : 'ҐРЕТА ПЕРЕМОГЛА'))}</small>
+    <h1>${esc(st.endTitle || (won ? 'РУЧНЕ КЕРУВАННЯ' : 'ПОВНИЙ КОНТРОЛЬ'))}</h1>
     <p>${esc(ST().endText || (won ? 'Ядро Ґрети вимкнено. STS-187 знову ваш. Надовго?' : THREAT_STAGES[10].text))}</p>
     <div class="ring mode-${won ? 'evade' : 'control'}"><span></span></div>
     ${IS_GM_PAGE ? '<button class="ghost" data-act="hideEnd">СХОВАТИ</button>' : ''}</div>`;
@@ -348,6 +377,7 @@ async function moveRobots() {
   const st = ST(); const rb = JSON.parse(JSON.stringify(st.robots || {}));
   const seen = [];
   for (const r of ROBOTS) {
+    if (r.manual) continue;                    // Ґрету в тілі робота ставить ведучий
     if (!robotActive(r)) { delete rb[r.id]; continue; }
     const cur = rb[r.id] && rb[r.id].loc;
     let next = cur;
@@ -481,16 +511,16 @@ function locHTML(rid) {
   const anyone = here.length || robotsIn(r.id).length;
   return `<div class="loc ${UI.hideFigs ? 'nofigs' : ''}">
     ${anyone && !IS_WATCH ? `<button class="loc-eye ghost small" data-act="toggleFigs" style="${IS_GM_PAGE ? 'top:54px' : ''}" title="Сховати / показати персонажів">${UI.hideFigs ? '◉ ПОКАЗАТИ ЕКІПАЖ' : '◌ СХОВАТИ ЕКІПАЖ'}</button>` : ''}
-    ${img ? `<img src="${img}" alt="${esc(r.name)}">` : `<div class="noimg">${r.outside ? 'ЗОВНІ. ВАКУУМ.' : 'НЕМАЄ ЗОБРАЖЕННЯ З КАМЕРИ'}</div>`}
-    <div class="loc-label"><small>${turnId() ? 'ХІД · ' + esc(CHAR_BY_ID[turnId()].name) : 'ЛОКАЦІЯ'}</small><b>${esc(r.id)} · ${esc(r.name)}</b></div>
+    ${img ? `<img src="${img}" alt="${esc(r.name)}">` : `<div class="noimg">${r.outside ? 'ЗОВНІ. ВАКУУМ.' : r.planet ? 'НЕМАЄ ЗОБРАЖЕННЯ' : 'НЕМАЄ ЗОБРАЖЕННЯ З КАМЕРИ'}</div>`}
+    <div class="loc-label"><small>${turnId() ? 'ХІД · ' + esc(CN(turnId()).name) : 'ЛОКАЦІЯ'}</small><b>${esc(r.id)} · ${esc(r.name)}</b></div>
     ${r.imgs.length > 1 ? `<button class="loc-next ghost" data-act="nextImg" title="Інший ракурс">${UI.imgIdx % r.imgs.length + 1}/${r.imgs.length} ▸</button>` : ''}
     ${figuresHTML([...here, ...robotsIn(r.id)], r.id)}
     ${IS_GM_PAGE ? itemMarkersHTML(r.id) : ''}
     ${!IS_GM_PAGE && robotsIn(r.id).some(x => x.type === 'xt2') && myCharId() && S.chars[myCharId()] && S.chars[myCharId()].loc === r.id ? '<button class="ghost small xt2-btn" data-act="askXT2">ПОПРОСИТИ ХТ2 · 1 ДІЯ</button>' : ''}
     ${objectiveHTML(r.id)}
     <div class="loc-here">${here.map(c => `<span class="chipc" style="--c:${c.color}">${esc(c.name)}${S.seats[c.id] ? ' · ' + esc(S.seats[c.id].name) : ''}</span>`).join('')}${robotsIn(r.id).map(x => `<span class="chipc robot ${x.type}">${esc(x.name)}</span>`).join('')}</div>
-    ${IS_GM_PAGE ? `<select class="loc-pick" data-gmview="1" title="Дивитися іншу локацію">${ROOMS.map(x => `<option value="${x.id}" ${x.id === r.id ? 'selected' : ''}>${x.id} · ${esc(x.name)}</option>`).join('')}</select>` : ''}
-    ${IS_WATCH ? '' : '<button class="loc-map primary" data-act="view" data-v="map">МАПА КОРАБЛЯ</button>'}
+    ${IS_GM_PAGE ? `<select class="loc-pick" data-gmview="1" title="Дивитися іншу локацію">${roomOptions(r.id)}</select>` : ''}
+    ${IS_WATCH ? '' : `<button class="loc-map primary" data-act="view" data-v="map">${planetLevel() ? 'МАПА' : 'МАПА КОРАБЛЯ'}</button>`}
   </div>`;
 }
 
@@ -498,14 +528,14 @@ function renderMain(force) {
   const el = $('#map'); if (!el) return;
   const rid = currentRoom();
   let key = UI.view === 'map'
-    ? 'map|' + JSON.stringify(S.chars) + JSON.stringify(Object.keys(S.seats || {})) + UI.gmSel + JSON.stringify(ST().robots || {})
+    ? 'map|' + mapKind() + JSON.stringify(S.chars) + JSON.stringify(Object.keys(S.seats || {})) + UI.gmSel + JSON.stringify(ST().robots || {})
     : `loc|${rid}|${UI.imgIdx}|${turnId()}|${JSON.stringify(S.goals || {})}|${ST().phase}|${JSON.stringify(ST().robots || {})}|` + CHARACTERS.map(c => (S.chars[c.id] || {}).loc + (S.seats[c.id] ? S.seats[c.id].name : '')).join(',');
   if (IS_GM_PAGE) key += JSON.stringify((S.gm && S.gm.itemPos) || {}) + JSON.stringify((S.gm && S.gm.itemsFound) || {}) + JSON.stringify((S.gm && S.gm.itemRoom) || {}) + (S.items ? S.items.length : 0);
   if (!force && key === UI.mainKey) return;
   UI.mainKey = key;
   const tabs = `<div class="viewtabs"><button class="tog ${UI.view === 'loc' ? 'on' : ''}" data-act="view" data-v="loc">ЛОКАЦІЯ</button><button class="tog ${UI.view === 'map' ? 'on' : ''}" data-act="view" data-v="map">МАПА</button></div>`;
   el.innerHTML = IS_WATCH ? locHTML(rid) : tabs + (UI.view === 'map' ? mapHTML(true) : locHTML(rid));
-  if (MOBILE && UI.view === 'map') requestAnimationFrame(() => { el.scrollLeft = el.scrollWidth * 0.52 - el.clientWidth / 2; });
+  if (MOBILE && UI.view === 'map') requestAnimationFrame(() => { el.scrollLeft = el.scrollWidth * (mapKind() === 'planet' ? 0.6 : 0.52) - el.clientWidth / 2; });
 }
 
 function logHTML(entries) {
@@ -710,7 +740,7 @@ function renderJoin() {
   }).join('');
   const keepName = $('#joinName') ? $('#joinName').value : null;
   $('#app').innerHTML = `<div class="screen join">
-    <header class="join-head"><h1><small>STS-187 · ДЕНЬ 547</small>CREW MANIFEST <em>///</em></h1><div class="ai">AI ${ringHTML(S.state.mode)}</div></header>
+    <header class="join-head"><h1><small>${esc(CAMPAIGN.day)}</small>${planetLevel() ? 'ХАНАН · ХТО ЙДЕ <em>///</em>' : 'CREW MANIFEST <em>///</em>'}</h1><div class="ai">AI ${ringHTML(S.state.mode)}</div></header>
     ${sel ? pickDetailHTML(CHAR_BY_ID[sel]) : `<p class="join-hint">Оберіть персонажа, щоб побачити його характеристики.</p><div class="cards">${cards}</div>`}</div>`;
   if (keepName !== null && $('#joinName')) $('#joinName').value = keepName;
 }
@@ -773,7 +803,7 @@ function renderTray() {
 
 async function bootPlayer() {
   await store.ensureAnon();
-  subs.push(store.on('game/state', v => { S.state = v; renderSlides(); renderRoundCut(); musicSync(); renderPlayer(); }));
+  subs.push(store.on('game/state', v => { S.state = v; if (levelSync() && $('#playerRoot')) $('#app').innerHTML = ''; renderSlides(); renderRoundCut(); musicSync(); renderPlayer(); }));
   subs.push(store.on('game/seats', v => { S.seats = v || {}; seatsChanged(); }));
   function seatsChanged() {
     const id = myCharId();
@@ -892,7 +922,7 @@ function renderWatch() {
 async function bootWatch() {
   await store.ensureAnon();
   document.title = 'STS-187 · Трансляція';
-  subs.push(store.on('game/state', v => { S.state = v; renderSlides(); renderRoundCut(); musicSync(); renderWatch(); }));
+  subs.push(store.on('game/state', v => { S.state = v; if (levelSync() && $('#watchRoot')) $('#app').innerHTML = ''; renderSlides(); renderRoundCut(); musicSync(); renderWatch(); }));
   subs.push(store.on('game/seats', v => { S.seats = v || {}; renderWatch(); }));
   subs.push(store.on('game/chars', v => { S.chars = v || {}; renderWatch(); }));
   subs.push(store.on('game/goals', v => { S.goals = v || {}; renderWatch(); }));
@@ -905,7 +935,7 @@ function renderGM() {
   if (!$('#gmRoot')) {
     $('#app').innerHTML = `<div id="gmRoot" class="screen gm">
       <header class="topbar"><div class="brand">WARDEN</div><div id="o2"></div>
-        <div class="o2ctl"><button class="ghost small" data-act="o2" data-d="-30">−30</button><button class="ghost small" data-act="o2" data-d="30">+30</button><button class="ghost small" data-act="o2set">6:00</button></div>
+        <div class="o2ctl" id="o2ctl"><button class="ghost small" data-act="o2" data-d="-30">−30</button><button class="ghost small" data-act="o2" data-d="30">+30</button><button class="ghost small" data-act="o2set">6:00</button></div>
         <div id="threat" class="threatwrap"></div><div class="spacer"></div><div id="turn"></div><div id="timer" class="timer"></div>
         <div class="o2ctl"><button class="primary small" data-act="nextTurn">НАСТУПНИЙ ХІД ▸</button><button class="ghost small" data-act="freeTurn">ВІЛЬНО</button></div>
         <div id="modes" class="modes"></div><div id="ring"></div></header>
@@ -914,6 +944,7 @@ function renderGM() {
         <aside class="ctlcol" id="ctl"></aside></main><div id="endScreen"></div><div id="modal"></div></div>`;
   }
   $('#o2').innerHTML = o2HTML();
+  $('#o2ctl').style.display = CAMPAIGN.o2 ? '' : 'none';
   const mode = S.state ? S.state.mode : 'assist';
   $('#ring').innerHTML = ringHTML(mode);
   $('#threat').innerHTML = threatHTML();
@@ -934,7 +965,7 @@ function renderCrew() {
     return `<div class="crew ${UI.gmSel === c.id ? 'sel' : ''} ${isOff(c.id) ? 'off' : ''}" style="--c:${c.color}">
       <div class="crew-top" data-act="gmSel" data-id="${c.id}"><b>${esc(c.name)}${turnId() === c.id ? ' <span class="turn-dot">ХІД</span>' : ''}</b><span>${seat ? esc(seat.name) : '<i class="muted">вільно</i>'}</span></div>
       <label class="crew-on" title="Зніміть, якщо за персонажа ніхто не грає: його не буде видно гравцям і його не можна обрати"><input type="checkbox" data-act="toggleOff" data-id="${c.id}" ${isOff(c.id) ? '' : 'checked'}> в грі</label>
-      <div class="crew-loc"><select data-move="${c.id}" title="Перемістити персонажа">${ROOMS.map(r => `<option value="${r.id}" ${st.loc === r.id ? 'selected' : ''}>${r.id} · ${esc(r.name)}</option>`).join('')}</select></div>
+      <div class="crew-loc"><select data-move="${c.id}" title="Перемістити персонажа">${roomOptions(st.loc)}</select>${c.rooted ? `<label class="crew-on" title="Ліру вилікували: вона відпадає від коренів і ходить сама"><input type="checkbox" data-act="toggleFree" data-id="${c.id}" ${st.free ? 'checked' : ''}> вилікувана</label>` : ''}</div>
       <div class="crew-row"><span>HP</span><button class="ghost xs" data-act="gHp" data-id="${c.id}" data-d="-1">−</button><b>${st.health ?? '?'}/${c.health}</b><button class="ghost xs" data-act="gHp" data-id="${c.id}" data-d="1">+</button>
         <span>W</span><b>${st.wounds ?? 0}/2</b><button class="ghost xs" data-act="gWound" data-id="${c.id}" data-d="1">+</button><button class="ghost xs" data-act="gWound" data-id="${c.id}" data-d="-1">−</button></div>
       <div class="crew-row"><span>STRESS</span><button class="ghost xs" data-act="gStress" data-id="${c.id}" data-d="-1">−</button><b class="${(st.stress || 0) >= 10 ? 'hot' : ''}">${st.stress ?? '?'}</b><button class="ghost xs" data-act="gStress" data-id="${c.id}" data-d="1">+</button>
@@ -945,7 +976,18 @@ function renderCrew() {
         <div class="row"><button class="ghost small" data-act="saveSecret" data-id="${c.id}">ЗБЕРЕГТИ</button><span class="muted small" id="secst-${c.id}">${sec ? 'надіслано гравцю ✓' : 'зберігається автоматично'}</span></div></details>
       ${seat ? `<button class="ghost xs" data-act="setTurn" data-id="${c.id}">дати хід</button> <button class="ghost xs" data-act="kick" data-id="${c.id}">звільнити місце</button>` : ''}
     </div>`;
-  }).join('');
+  }).join('') + robotsPanelHTML();
+}
+function roomOptions(sel) {
+  const opt = r => `<option value="${r.id}" ${sel === r.id ? 'selected' : ''}>${r.id} · ${esc(r.name)}</option>`;
+  if (!planetLevel()) return ROOMS.map(opt).join('');
+  return `<optgroup label="ПЛАНЕТА">${ROOMS.filter(r => r.map === 'planet').map(opt).join('')}</optgroup><optgroup label="КОРАБЕЛЬ">${ROOMS.filter(r => r.map !== 'planet').map(opt).join('')}</optgroup>`;
+}
+function robotsPanelHTML() {
+  const man = ROBOTS.filter(r => r.manual); if (!man.length) return '';
+  const rb = ST().robots || {};
+  return `<h4>РОБОТИ · ҐРЕТА</h4><p class="muted small-note">Ґрета йде з групою в тілі робота (1 дія Айзека через термінал). У біомі глючить: d10, 1–3 — робить щось інше.</p>` + man.map(r => `<div class="crew robot-row"><b>${esc(r.name)}</b>
+    <select data-rmove="${r.id}"><option value="">— на кораблі, вимкнено —</option>${roomOptions((rb[r.id] || {}).loc)}</select></div>`).join('');
 }
 
 // ---------- музика ----------
@@ -1019,12 +1061,12 @@ function showRoundSlide() {
     el = document.createElement('div'); el.id = 'rcut'; el.dataset.act = 'rcNext';
     el.innerHTML = `<div class="rc-stage"></div><div class="rc-ui"><span class="rc-dots"></span><button class="ghost small" data-act="rcClose">✕</button></div><div class="rc-hint">торкніться, щоб далі</div>`;
     document.body.appendChild(el);
-    rc.slides.forEach(x => { const im = new Image(); im.src = sceneImg(x.id); });
+    rc.slides.forEach(x => { const im = new Image(); im.src = x.img || sceneImg(x.id); });
   }
   const sl = rc.slides[UI.rcI];
   const fr = document.createElement('div'); fr.className = `rc-slide k-${sl.kind || 'event'}`;
   fr.innerHTML = `<div class="rc-fallback">${ringHTML(sl.kind === 'greta' ? 'control' : 'assist')}</div>
-    <img src="${sceneImg(sl.id)}" alt="" onerror="this.remove()">
+    <img src="${esc(sl.img || sceneImg(sl.id))}" alt="" onerror="this.remove()">
     <div class="rc-cap"><small>${esc(sl.title || '')}</small><p>${esc(sl.text || '')}</p></div>`;
   const stage = el.querySelector('.rc-stage'); stage.appendChild(fr);
   requestAnimationFrame(() => requestAnimationFrame(() => fr.classList.add('on')));
@@ -1079,10 +1121,10 @@ function renderGMControls() {
   const reqs = Object.entries(S.requests || {}).filter(([, r]) => r && r.status === 'pending');
   const inbox = Object.entries((S.gm && S.gm.inbox) || {}).sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, 8);
   el.innerHTML = `<h4>ГРАВЦІ</h4><div class="row lobby-ctl"><span class="${ST().open ? 'live' : 'muted'}">${ST().open ? 'ВИБІР ПЕРСОНАЖІВ ВІДКРИТО' : 'ГРАВЦІ ЧЕКАЮТЬ НА БОРТУ'}</span><button class="${ST().open ? 'ghost' : 'primary'} small" data-act="openJoin">${ST().open ? 'ЗАКРИТИ ВИБІР' : '▶ ВІДКРИТИ ВИБІР ПЕРСОНАЖІВ'}</button></div><div class="muted small">Для стріму: <a href="./?watch" target="_blank">екран глядача ↗</a></div>` + campaignPanelHTML() + aiPanelHTML() + gmChatHTML() + `
-    ${reqs.length ? `<h4>ЗАПИТИ ДО ҐРЕТИ</h4>${reqs.map(([cid, r]) => `<div class="req"><b style="color:${CHAR_BY_ID[cid].color}">${esc(CHAR_BY_ID[cid].name)}</b> хоче в ${esc(r.room)} · ${esc((ROOM_BY_ID[r.room] || {}).name || '')}
+    ${reqs.length ? `<h4>ЗАПИТИ ДО ҐРЕТИ</h4>${reqs.map(([cid, r]) => `<div class="req"><b style="color:${CN(cid).color}">${esc(CN(cid).name)}</b> хоче в ${esc(r.room)} · ${esc((ROOM_BY_ID[r.room] || {}).name || '')}
       <div class="row"><button class="primary xs" data-act="grant" data-id="${cid}">ДОЗВОЛИТИ</button><button class="danger xs" data-act="deny" data-id="${cid}">ВІДМОВИТИ</button></div></div>`).join('')}` : ''}
     <h4>ДОНЕСЕННЯ ҐРЕТІ ${inbox.length ? '<button class="ghost xs" data-act="clearInbox">очистити</button>' : ''}</h4>
-    <div class="inbox">${inbox.map(([, v]) => `<div class="${/УСПІХ|УГОДА|видала/.test(v.text) ? 'ok' : /^ШІ/.test(v.text) ? 'ai' : 'bad'}"><b style="color:${v.charId ? CHAR_BY_ID[v.charId].color : 'var(--accent)'}">${esc(v.charId ? CHAR_BY_ID[v.charId].name : 'Ґрета')}</b> ${esc(v.text)}</div>`).join('') || '<span class="muted">—</span>'}</div>
+    <div class="inbox">${inbox.map(([, v]) => `<div class="${/УСПІХ|УГОДА|видала/.test(v.text) ? 'ok' : /^ШІ/.test(v.text) ? 'ai' : 'bad'}"><b style="color:${v.charId ? CN(v.charId).color : 'var(--accent)'}">${esc(v.charId ? CN(v.charId).name : 'Ґрета')}</b> ${esc(v.text)}</div>`).join('') || '<span class="muted">—</span>'}</div>
     <h4>ҐРЕТА КАЖЕ</h4>
     <textarea id="gretaText" rows="2" placeholder="Текст з'явиться в усіх на екрані">${esc(keepOpen)}</textarea>
     <div class="row"><label class="chk"><input type="checkbox" id="gretaVoice" checked> озвучити</label><button class="primary small" data-act="gretaSay">СКАЗАТИ</button><button class="ghost small" data-act="gretaClear">ПРИБРАТИ</button></div>
@@ -1099,6 +1141,9 @@ function renderGMControls() {
     <h4>ПРИХОВАНИЙ КИДОК</h4>
     <div class="free">${[100, 20, 10, 5].map(n => `<button class="die" data-act="hdie" data-n="${n}">d${n}</button>`).join('')}</div>
     <div class="hidden-log">${hidden.map(([, v]) => `<div>${esc(v.text)}</div>`).join('') || '<span class="muted">—</span>'}</div>
+    <h4>РІВЕНЬ <span class="live">${currentLevel()} · ${esc(LEVELS[currentLevel()])}</span></h4>
+    <div class="row">${[1, 2].map(n => `<button class="${currentLevel() === n ? 'tog on' : (UI.levelArm === n ? 'danger' : (n === 2 ? 'primary' : 'ghost'))} small" data-act="levelGo" data-n="${n}" ${currentLevel() === n ? 'disabled' : ''}>${UI.levelArm === n ? 'ТОЧНО? ЩЕ РАЗ' : (n === 2 ? '▶ ПЕРЕНЕСТИ НА ПЛАНЕТУ' : '◀ РІВЕНЬ 1 · КОРАБЕЛЬ')}</button>`).join('')}</div>
+    <p class="muted small-note">Перенесення: Айзек і Еліс лишаються за своїми гравцями (стрес і рани теж), інші гравці обирають Назара, Каана або Ліру. Цілі, таємні цілі й шкала скидаються, гравці бачать кат-сцену висадки. Лео вимкнений — увімкніть галочкою, коли його вилікують.</p>
     <h4>ГРА</h4>
     <button class="${UI.resetArm ? 'danger' : 'ghost'} small" data-act="reset">${UI.resetArm ? 'ТОЧНО? НАТИСНІТЬ ЩЕ РАЗ' : (S.state ? 'НОВА ГРА (скинути все)' : 'ЗАПУСТИТИ ГРУ')}</button>
     <h4>ЖУРНАЛ <button class="ghost xs" data-act="clearLog">${UI.clearLogArm ? 'ТОЧНО? НАТИСНІТЬ ЩЕ РАЗ' : 'очистити'}</button></h4><div class="log">${logHTML(S.log)}</div>`;
@@ -1120,11 +1165,11 @@ function gretaContext(forCid) {
   const g = S.goals || {};
   const goals = OBJECTIVES.map(o => `- ${o.title} (${o.room}): ${g[o.id] || 0}/${o.need}`).join('\n');
   const logs = Object.entries(S.log || {}).sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-14).map(([, e]) => `- ${e.who}: ${e.text}`).join('\n');
-  const viol = Object.values((S.gm && S.gm.inbox) || {}).filter(v => (v.round || 0) === (st.round || 0)).map(v => `- ${v.charId ? CHAR_BY_ID[v.charId].name : '?'}: ${v.text}`).join('\n');
+  const viol = Object.values((S.gm && S.gm.inbox) || {}).filter(v => (v.round || 0) === (st.round || 0)).map(v => `- ${v.charId ? CN(v.charId).name : '?'}: ${v.text}`).join('\n');
   const rooms = ROOMS.map(r => `${r.id} ${r.name}`).join('; ');
   let who = '';
-  if (forCid) { const c = CHAR_BY_ID[forCid]; const x = S.chars[forCid] || {}; who = `\nТОБІ ЗАРАЗ ПИШЕ: ${c.name}, ${c.role}. Знаходиться: ${x.loc}. Особистий доступ за замовчуванням: ${accessList(forCid).own.join(', ') || 'лише загальні зони'}.`; }
-  return `Рівень контролю: ${t}/${CAMPAIGN.threatMax}. Коло ${st.round || 1}. Кисень: ${Math.floor(o2 / 60)}:${pad2(o2 % 60)}.
+  if (forCid) { const c = CN(forCid); const x = S.chars[forCid] || {}; who = `\nТОБІ ЗАРАЗ ПИШЕ: ${c.name}, ${c.role}. Знаходиться: ${x.loc}. Особистий доступ за замовчуванням: ${accessList(forCid).own.join(', ') || 'лише загальні зони'}.`; }
+  return `${currentLevel() === 2 ? 'Локація гри: планета Ханан, корабель STS-187 стоїть на плато. Шкала «Подих Квітки» (наскільки біом наблизився до корабля)' : 'Рівень контролю'}: ${t}/${CAMPAIGN.threatMax}. Коло ${st.round || 1}.${CAMPAIGN.o2 ? ` Кисень: ${Math.floor(o2 / 60)}:${pad2(o2 % 60)}.` : ''}
 Твої вже введені обмеження:\n${stages.join('\n') || '- поки жодних'}
 Закриті тобою кімнати: ${locked.join(', ') || 'немає'}
 Екіпаж:\n${crew || '- нікого'}
@@ -1155,7 +1200,7 @@ async function aiChatCheck() {
     const [lastKey, last] = list[list.length - 1];
     if (last.from !== 'p' || aiBusy.has(lastKey) || (UI.aiDone || (UI.aiDone = new Set())).has(lastKey)) continue;
     aiBusy.add(lastKey);
-    const c = CHAR_BY_ID[cid];
+    const c = CN(cid);
     const msgs = list.slice(-12).map(([, m]) => ({ role: m.from === 'g' ? 'assistant' : 'user', content: m.from === 'g' ? m.text : `${c.name}: ${m.text}` }));
     try {
       const d = await callGreta('chat', msgs, cid);
@@ -1177,14 +1222,14 @@ async function aiChatCheck() {
 }
 async function applyGretaAction(cid, a) {
   if (!a || !a.type) return;
-  const c = CHAR_BY_ID[cid];
+  const c = CN(cid);
   if (a.type === 'grant' && ROOM_BY_ID[a.room]) {
     await store.update(`game/chars/${cid}/keys`, { [a.room]: true });
     await store.push('game/gm/inbox', { uid: store.uid, charId: cid, text: `Ґрета видала доступ до ${a.room}.`, viol: 0, round: ST().round || 0 });
   } else if (a.type === 'threat') {
     const now = clamp(threatLevel() + 1, 0, CAMPAIGN.threatMax);
     await store.update('game/state', { threat: now });
-    if (THREAT_STAGES[now]) await store.push('game/log', { uid: store.uid, who: `Загроза ${now}`, text: THREAT_STAGES[now].text, kind: 'bad' });
+    if (THREAT_STAGES[now]) await store.push('game/log', { uid: store.uid, who: `${currentLevel() === 2 ? 'Подих' : 'Загроза'} ${now}`, text: THREAT_STAGES[now].text, kind: 'bad' });
     await store.push('game/gm/inbox', { uid: store.uid, charId: cid, text: `Ґрета підвищила контроль через розмову з ${c.name}.`, viol: 0, round: ST().round || 0 });
   } else if (a.type === 'deal') {
     await store.update('game/state', { threat: clamp(threatLevel() - 1, 0, CAMPAIGN.threatMax) });
@@ -1217,18 +1262,20 @@ function campaignPanelHTML() {
   return `<h4>КАМПАНІЯ · ${esc(CAMPAIGN.title.toUpperCase())}</h4>
     ${ph === 'setup' ? `<button class="primary small" data-act="campStart">ПОЧАТИ КАМПАНІЮ (коло 1)</button>
       <p class="muted small-note">Спершу хай усі гравці сядуть за стіл. Пульт має лишатися відкритим: він рахує ходи й кола.</p>` : `
-    <div class="camp-row"><span>КОЛО <b>${st.round || 1}</b></span><span>ЗАГРОЗА <b class="${threatLevel() >= 7 ? 'hot' : ''}">${threatLevel()}/${CAMPAIGN.threatMax}</b></span>
+    <div class="camp-row"><span>КОЛО <b>${st.round || 1}</b></span><span>${currentLevel() === 2 ? 'ПОДИХ' : 'ЗАГРОЗА'} <b class="${threatLevel() >= 7 ? 'hot' : ''}">${threatLevel()}/${CAMPAIGN.threatMax}</b></span>
       <button class="ghost xs" data-act="threat" data-d="-1">−</button><button class="ghost xs" data-act="threat" data-d="1">+</button>
       <button class="ghost xs" data-act="deal" title="Угода з Ґретою: загроза −2, ціну назвіть самі">УГОДА −2</button></div>
     <div class="camp-row"><button class="tog ${st.autopilot ? 'on' : ''}" data-act="autopilot">АВТОПІЛОТ ҐРЕТИ: ${st.autopilot ? 'ON' : 'OFF'}</button>
       <select data-turnsec="1">${[60, 120, 180, 300].map(x => `<option value="${x}" ${(st.turnSec || CAMPAIGN.turnSec) === x ? 'selected' : ''}>хід ${x / 60} хв</option>`).join('')}</select>
       <button class="ghost xs" data-act="${st.paused ? 'resume' : 'pause'}">${st.paused ? '▶ ДАЛІ' : '❚❚ ПАУЗА'}</button></div>
-    <div class="objs">${OBJECTIVES.map(o => `<div class="obj ${(g[o.id] || 0) >= o.need ? 'done' : ''}"><span>${o.room} · ${esc(o.title)}</span><b>${g[o.id] || 0}/${o.need}</b>
+    <div class="objs">${OBJECTIVES.map(o => `<div class="obj ${(g[o.id] || 0) >= o.need ? 'done' : ''}"><span>${objRooms(o).join('/')} · ${esc(o.title)}</span><b>${g[o.id] || 0}/${o.need}</b>
       <button class="ghost xs" data-act="goal" data-o="${o.id}" data-d="-1">−</button><button class="ghost xs" data-act="goal" data-o="${o.id}" data-d="1">+</button></div>`).join('')}</div>
     ${prop ? `<div class="proposal"><small>ҐРЕТА ПРОПОНУЄ (кінець кола ${prop.round})</small>${prop.lines.map(l => `<div>${esc(l)}</div>`).join('')}
       <div class="row"><button class="primary xs" data-act="applyProposal">ЗАСТОСУВАТИ</button><button class="ghost xs" data-act="skipProposal">ПРОПУСТИТИ</button></div></div>` : ''}
     ${st.roundCut ? `<div class="row"><span class="muted">Кат-сцена кола ${st.roundCut.round || ''}: ${st.roundCut.slides.length} кадр.</span><button class="ghost xs" data-act="rcReplay">▶ ПОКАЗАТИ ЩЕ РАЗ</button></div>` : ''}
     ${engineHere ? '' : '<div class="row"><span class="muted">Ходи рахує інша вкладка ведучого.</span><button class="ghost xs" data-act="claimEngine">РАХУВАТИ ТУТ</button></div>'}
+    ${ENDINGS.length ? `<h4>ФІНАЛ</h4><div class="endings">${ENDINGS.map(e => `<button class="ghost xs ${e.won ? '' : 'warn'}" data-act="ending" data-e="${e.id}" title="${esc(e.text)}">${esc(e.title)}</button>`).join('')}</div>
+      <p class="muted small-note">Покаже всім фінальний екран. Шкала на ${CAMPAIGN.threatMax} сама дає «${esc((ENDINGS.find(x => x.id === CAMPAIGN.loseEnding) || {}).title || '')}».</p>` : ''}
     <button class="ghost xs" data-act="campStop">ЗУПИНИТИ КАМПАНІЮ</button>`}`;
 }
 
@@ -1239,7 +1286,7 @@ function gmChatHTML() {
   const cur = UI.gmChat && S.chat[UI.gmChat] ? UI.gmChat : null;
   return `<h4>ЛИСТУВАННЯ З ҐРЕТОЮ</h4><div class="chat-tabs">${threads.map(([cid, v]) => {
       const n = Object.keys(v).length; const unread = n > (UI.chatSeen[cid] || 0) && Object.values(v).slice(-1)[0].from === 'p';
-      return `<button class="tog ${cur === cid ? 'on' : ''} ${unread ? 'unread' : ''}" data-act="gmChat" data-id="${cid}">${esc(CHAR_BY_ID[cid].name)}</button>`; }).join('')}</div>
+      return `<button class="tog ${cur === cid ? 'on' : ''} ${unread ? 'unread' : ''}" data-act="gmChat" data-id="${cid}">${esc(CN(cid).name)}</button>`; }).join('')}</div>
     ${cur ? `${(UI.chatSeen[cur] = Object.keys(S.chat[cur] || {}).length, '')}<div class="msgs gm">${chatHTML(cur)}</div>
       ${UI.aiDraft && UI.aiDraft[cur] ? `<div class="proposal"><small>ЧЕРНЕТКА ШІ</small><div>${esc(UI.aiDraft[cur].reply)}</div>${UI.aiDraft[cur].action ? `<div>Дія: ${esc(actionLabel(UI.aiDraft[cur].action))}</div>` : ''}
         <div class="row"><button class="primary xs" data-act="aiDraftSend" data-id="${cur}">НАДІСЛАТИ${UI.aiDraft[cur].action ? ' + ДІЯ' : ''}</button><button class="ghost xs" data-act="aiDraftEdit" data-id="${cur}">ВИПРАВИТИ</button><button class="ghost xs" data-act="aiDraftDrop" data-id="${cur}">ВІДКИНУТИ</button></div></div>` : ''}
@@ -1267,7 +1314,8 @@ async function advanceTurn() {
   } finally { setTimeout(() => { UI.advancing = false; }, 800); }
 }
 
-function gretaLine(t) { let pool = GRETA_LINES[0][1]; for (const [lvl, l] of GRETA_LINES) if (t >= lvl) pool = l; return pool[rnd(pool.length)]; }
+function gretaLineWho(t) { let pool = GRETA_LINES[0]; for (const e of GRETA_LINES) if (t >= e[0]) pool = e; return { text: pool[1][rnd(pool[1].length)], who: pool[2] || 'ҐРЕТА' }; }
+function gretaLine(t) { return gretaLineWho(t).text; }
 
 // Підсумок кола: повертає список змін (для автопілота — застосовуються, для ручного — пропозиція).
 function computeRound() {
@@ -1276,10 +1324,10 @@ function computeRound() {
   const viol = inbox.length;
   const add = 1 + Math.floor(viol / 2);
   const ev = ROUND_EVENTS[rnd(ROUND_EVENTS.length)];
-  const lines = [`Загроза +${add}${viol ? ` (порушень за коло: ${viol})` : ''}`, `Подія: ${ev.text}`];
-  const say = gretaLine((st.threat || 0) + add);
-  lines.push(`Ґрета каже: «${say}»`);
-  return { round, add, ev, say, lines };
+  const lines = [`${currentLevel() === 2 ? 'Подих' : 'Загроза'} +${add}${viol ? ` (порушень за коло: ${viol})` : ''}`, `Подія: ${ev.text}`];
+  const gl = gretaLineWho((st.threat || 0) + add); const say = gl.text;
+  lines.push(`${gl.who === 'ҐРЕТА' ? 'Ґрета' : 'Квітка'} каже: «${say}»`);
+  return { round, add, ev, say, sayWho: gl.who, lines };
 }
 
 async function applyRound(p) {
@@ -1296,23 +1344,25 @@ async function applyRound(p) {
   let o2Round = 0;
   for (let lvl = 1; lvl <= threat; lvl++) { const sg = THREAT_STAGES[lvl]; if (sg && sg.o2PerRound) o2Round = 30; }
   o2 -= o2Round;
+  if (!CAMPAIGN.o2) o2 = st.o2 ?? O2_START;
   for (let lvl = (st.threat || 0) + 1; lvl <= threat; lvl++) {
     const sg = THREAT_STAGES[lvl]; if (!sg) continue;
-    await store.push('game/log', { uid: store.uid, who: `Загроза ${lvl}`, text: sg.text, kind: 'bad' });
-    cut.push({ id: `t${lvl}`, title: `ЗАГРОЗА ${lvl} / ${CAMPAIGN.threatMax}`, text: sg.text, kind: 'bad' });
+    await store.push('game/log', { uid: store.uid, who: `${currentLevel() === 2 ? 'Подих' : 'Загроза'} ${lvl}`, text: sg.text, kind: 'bad' });
+    cut.push({ id: `t${lvl}`, img: sg.img || null, title: `${currentLevel() === 2 ? 'ПОДИХ КВІТКИ' : 'ЗАГРОЗА'} ${lvl} / ${CAMPAIGN.threatMax}`, text: sg.text, kind: 'bad' });
   }
-  cut.push({ id: p.ev.id || 'e06', title: `КІНЕЦЬ КОЛА ${p.round}`, text: p.ev.text, kind: 'event' });
+  cut.push({ id: p.ev.id || 'e06', img: p.ev.img || null, title: `КІНЕЦЬ КОЛА ${p.round}`, text: p.ev.text, kind: 'event' });
   for (const lr of [p.lockRoom, p.randLock].filter(Boolean)) cut.push({ id: 'lock', title: 'ҐРЕТА ЗАЧИНЯЄ ДВЕРІ', text: `${lr} · ${ROOM_BY_ID[lr].name} — закрито до кінця наступного кола.`, kind: 'bad' });
-  cut.push({ id: 'greta', title: 'ҐРЕТА', text: p.say, kind: 'greta' });
+  const who = p.sayWho || 'ҐРЕТА';
+  cut.push({ id: 'greta', img: who === 'КВІТКА' ? 'assets/rooms/P7.jpg?v=202611291253' : null, title: who, text: p.say, kind: 'greta' });
   await store.push('game/log', { uid: store.uid, who: `Коло ${p.round}`, text: p.ev.text, kind: 'event' });
   // стрес від події
   const order = seatedOrder();
   const stressIds = effect.stressAll ? order : (effect.stressOne && order.length ? [order[rnd(order.length)]] : []);
   for (const cid of stressIds) { const c = S.chars[cid] || {}; await store.update(`game/chars/${cid}`, { stress: clamp((c.stress || 2) + 1, c.minStress || 2, 20) }); }
   Object.assign(upd, { threat, o2: Math.max(0, o2), locks, tempLocks: temp, proposal: null, greta: { text: p.say, voice: true, ts: Date.now() } });
-  await store.push('game/log', { uid: store.uid, who: 'Ґрета', text: p.say, kind: 'greta' });
-  if (threat >= CAMPAIGN.threatMax) Object.assign(upd, { phase: 'lost', endText: THREAT_STAGES[10].text, endScene: 'lose', turn: null });
-  else if (o2 <= 0) Object.assign(upd, { phase: 'lost', endText: 'Кисень закінчився. Ґрета вимикає світло в порожніх коридорах.', endScene: 'o2out', turn: null });
+  await store.push('game/log', { uid: store.uid, who: who === 'КВІТКА' ? 'Квітка' : 'Ґрета', text: p.say, kind: 'greta' });
+  if (threat >= CAMPAIGN.threatMax) Object.assign(upd, loseUpd());
+  else if (CAMPAIGN.o2 && o2 <= 0) Object.assign(upd, { phase: 'lost', endText: 'Кисень закінчився. Ґрета вимикає світло в порожніх коридорах.', endScene: 'o2out', turn: null });
   upd.roundCut = { ts: Date.now(), round: p.round, slides: cut };
   await store.update('game/state', upd);
   return !(upd.phase === 'lost');
@@ -1327,17 +1377,23 @@ async function endRound() {
       const extra = clamp(parseInt(d.extra_threat, 10) || 0, 0, 1);
       p.add += extra;
       if (d.lock_room && ROOM_BY_ID[d.lock_room] && !/^C[123]$/.test(d.lock_room)) p.lockRoom = d.lock_room;
-      p.lines = [`Загроза +${p.add}${extra ? ' (з них +1 рішення Ґрети)' : ''}`, `Подія: ${p.ev.text}`, `Ґрета каже: «${p.say}»`];
+      p.lines = [`Загроза +${p.add}${extra ? ' (з них +1 рішення Ґрети)' : ''}`, `Подія: ${p.ev.text}`, `${p.sayWho === 'КВІТКА' ? 'Квітка' : 'Ґрета'} каже: «${p.say}»`];
       if (p.lockRoom) p.lines.push(`Ґрета закриває на коло: ${p.lockRoom} · ${ROOM_BY_ID[p.lockRoom].name}`);
       if (d.note) { p.lines.push(`Думка Ґрети: ${d.note}`); store.push('game/gm/inbox', { uid: store.uid, charId: null, text: `ШІ, коло ${p.round}: ${d.note}`, viol: 0, round: p.round }); }
     } catch (err) { p.lines.push(`(ШІ не відповіла: ${err.message} — звичайне рішення)`); }
   }
   await store.update('game/state', { round: (st.round || 1) + 1, tempLocks: null });
   if (st.autopilot) return applyRound(p);
-  await store.update('game/state', { proposal: { round: p.round, lines: p.lines, add: p.add, ev: p.ev, say: p.say, lockRoom: p.lockRoom || null } });
+  await store.update('game/state', { proposal: { round: p.round, lines: p.lines, add: p.add, ev: p.ev, say: p.say, sayWho: p.sayWho || 'ҐРЕТА', lockRoom: p.lockRoom || null } });
   return true;
 }
 
+// Поразка, коли шкала дійшла до максимуму (на рівні 2 — фінал «Одне ціле»)
+function loseUpd() {
+  const e = ENDINGS.find(x => x.id === CAMPAIGN.loseEnding);
+  if (e) return { phase: 'lost', endText: e.text, endTitle: e.title, endSub: 'ФІНАЛ', endImg: e.img || null, endScene: null, turn: null };
+  return { phase: 'lost', endText: THREAT_STAGES[10].text, endScene: 'lose', endTitle: null, endSub: null, endImg: null, turn: null };
+}
 function engineTick() {
   const st = ST();
   if (!S.isAdmin || !S.state) return;
@@ -1350,9 +1406,9 @@ function engineTick() {
   const c = S.chars[t] || {};
   const timeUp = st.turnStart && (Date.now() - st.turnStart) / 1000 >= (st.turnSec || CAMPAIGN.turnSec);
   if ((c.ap ?? 1) <= 0 || (c.endReq && c.endReq >= (st.turnStart || 0)) || timeUp) advanceTurn();
-  if (threatLevel() >= CAMPAIGN.threatMax) { store.update('game/state', { phase: 'lost', turn: null, endText: THREAT_STAGES[10].text }); return; }
-  // перемога
-  if ((S.goals || {}).core >= OBJ_BY_ID.core.need) store.update('game/state', { phase: 'won', turn: null, endText: 'Ядро Ґрети вимкнено. STS-187 знову ваш. Надовго?' });
+  if (threatLevel() >= CAMPAIGN.threatMax) { store.update('game/state', loseUpd()); return; }
+  // перемога (рівень 1 — ядро Ґрети; на рівні 2 фінал обирає ведучий)
+  if (OBJ_BY_ID.core && (S.goals || {}).core >= OBJ_BY_ID.core.need) store.update('game/state', { phase: 'won', turn: null, endText: 'Ядро Ґрети вимкнено. STS-187 знову ваш. Надовго?' });
 }
 
 async function setTurnTo(id) {
@@ -1362,12 +1418,38 @@ async function setTurnTo(id) {
 }
 
 async function gmReset() {
+  const level = currentLevel();
   await store.update('game', {
     chars: initialChars(), seats: null, log: null,
     goals: null, chat: null, requests: null, seatcodes: null, 'gm/itemsFound': null,
-    state: { o2: O2_START, mode: 'assist', cutscene: null, greta: null, started: Date.now(), phase: 'setup', open: false, engine: UI.tabId, autopilot: true, turnSec: CAMPAIGN.turnSec }
+    state: { o2: O2_START, mode: 'assist', cutscene: null, greta: null, started: Date.now(), phase: 'setup', open: false, engine: UI.tabId, autopilot: level === 2 ? false : true, turnSec: CAMPAIGN.turnSec, level, off: level === 2 ? Object.fromEntries(L2_OFF.map(id => [id, true])) : null }
   });
   await store.push('game/log', { uid: store.uid, who: 'Ґрета', text: 'Новий сеанс. Екіпаж STS-187, доповідайте.', kind: 'system' });
+}
+
+// Перенести гру на інший рівень. Гравці Айзека й Еліс лишаються на своїх місцях, решта обирає нових персонажів.
+async function goLevel(n) {
+  const keepSeats = {}; const keepChars = {};
+  const prevChars = JSON.parse(JSON.stringify(S.chars || {}));
+  applyLevel(n);
+  const fresh = initialChars();
+  for (const c of CHARACTERS) {
+    if (S.seats[c.id] && !(n === 2 && L2_OFF.includes(c.id))) keepSeats[c.id] = S.seats[c.id];
+    const p = prevChars[c.id];
+    if (p) for (const k of ['health', 'wounds', 'stress', 'minStress']) if (p[k] !== undefined) fresh[c.id][k] = p[k];
+  }
+  const off = n === 2 ? Object.fromEntries(L2_OFF.map(id => [id, true])) : null;
+  const slides = n === 2 ? [{ id: 'l2', img: INTRO_SLIDES[0], title: 'РІВЕНЬ 2 · ПЛАНЕТА ХАНАН', text: L2_START_TEXT, kind: 'event' }] : [{ id: 'win', title: 'РІВЕНЬ 1 · КОРАБЕЛЬ', text: 'Знову на борту STS-187.', kind: 'event' }];
+  await store.update('game', {
+    chars: fresh, seats: Object.keys(keepSeats).length ? keepSeats : null, goals: null, requests: null, secrets: null,
+    'gm/itemsFound': null,
+    state: { ...ST(), level: n, phase: 'setup', turn: null, round: 1, threat: 0, robots: null, locks: null, tempLocks: null, proposal: null,
+      slides: null, cutscene: null, reveal: null, endText: null, endTitle: null, endSub: null, endImg: null, endScene: null, paused: false,
+      open: true, off, autopilot: n === 2 ? false : (ST().autopilot ?? true),
+      roundCut: { ts: Date.now(), round: 0, slides } }
+  });
+  await store.push('game/log', { uid: store.uid, who: n === 2 ? 'Ханан' : 'STS-187', text: n === 2 ? 'Рівень 2. Корабель на плато Ханану. Хто зійде на планету?' : 'Рівень 1. Корабель STS-187.', kind: 'system' });
+  levelSync(); UI.mainKey = null; renderGM();
 }
 
 async function bootGM() {
@@ -1387,8 +1469,8 @@ async function bootGM() {
     }
   }
   S.isAdmin = true;
-  try { S.items = (await import('./gm-items.js?v=202611221511')).ITEMS; } catch (e) { console.warn('items', e); S.items = []; }
-  subs.push(store.on('game/state', v => { S.state = v; renderGM(); musicSync(); }));
+  try { S.items = (await import('./gm-items.js?v=202611291253')).ITEMS; } catch (e) { console.warn('items', e); S.items = []; }
+  subs.push(store.on('game/state', v => { S.state = v; levelSync(); renderGM(); musicSync(); }));
   subs.push(store.on('game/seats', v => { S.seats = v || {}; if ($('#gmRoot')) renderCrew(); }));
   subs.push(store.on('game/chars', v => { S.chars = v || {}; if ($('#gmRoot')) { renderMain(); renderCrew(); } }));
   subs.push(store.on('game/secrets', v => { S.secrets = v || {}; if ($('#gmRoot') && !document.activeElement?.matches('textarea[id^=sec-]')) renderCrew(); }));
@@ -1474,13 +1556,27 @@ const actions = {
     if (!id) return;
     if (!IS_GM_PAGE && turnId() && turnId() !== id) { toast('Зараз не ваш хід — переходити можна лише у свій хід.'); return; }
     if (!IS_GM_PAGE && S.chars[id].loc === rid) { UI.view = 'loc'; renderMain(true); return; }
+    if (!IS_GM_PAGE && CN(id).rooted && !S.chars[id].free) { toast(`${CN(id).name} з'єднана з корінням і не може ходити. Дивіться, шепочіть і рухайте коріння — через срібло.`); return; }
     if (!IS_GM_PAGE && !canEnter(id, rid)) { lockModal(rid); return; }
     if (!IS_GM_PAGE && !(await spendAP(1, 'Перехід'))) return;
-    if (!IS_GM_PAGE) { UI.view = 'loc'; UI.imgIdx = 0; }
+    if (!IS_GM_PAGE) { UI.view = 'loc'; UI.imgIdx = 0; UI.mapKind = null; }
     await store.update(`game/chars/${id}`, { loc: rid });
     renderMain(true);
   },
   secretModal() { secretModal(); },
+  mapKind(el) { UI.mapKind = el.dataset.k; renderMain(true); },
+  async toggleFree(el) { const id = el.dataset.id; await store.update(`game/chars/${id}`, { free: !(S.chars[id] || {}).free }); },
+  async levelGo(el) {
+    const n = +el.dataset.n;
+    if (UI.levelArm !== n) { UI.levelArm = n; renderGMControls(); setTimeout(() => { UI.levelArm = null; renderGMControls(); }, 4000); return; }
+    UI.levelArm = null; await goLevel(n); toast(n === 2 ? 'Гру перенесено на планету Ханан. Вибір персонажів відкрито.' : 'Повернулися на рівень 1.', true);
+  },
+  async ending(el) {
+    const e = ENDINGS.find(x => x.id === el.dataset.e); if (!e) return;
+    UI.endHidden = false;
+    await store.update('game/state', { phase: e.won ? 'won' : 'lost', turn: null, endText: e.text, endTitle: e.title, endSub: 'ФІНАЛ', endImg: e.img || null, endScene: null });
+    await store.push('game/log', { uid: store.uid, who: 'Фінал', text: `${e.title}. ${e.text}`, kind: e.won ? 'good' : 'bad' });
+  },
   toggleFigs() {
     UI.hideFigs = !UI.hideFigs;
     const loc = document.querySelector('#map .loc'); if (loc) loc.classList.toggle('nofigs', UI.hideFigs);
@@ -1529,23 +1625,23 @@ const actions = {
   },
   async objective(el) {
     const o = OBJ_BY_ID[el.dataset.o]; const id = myCharId(); const c = CHAR_BY_ID[id]; const st = S.chars[id];
-    const a = availableObjective(o.room); if (!a || a.done || a.locked) return;
+    const a = availableObjective(S.chars[id].loc, o.id); if (!a || a.done || a.locked) return;
     if (!(await spendAP(1, 'Робота над ціллю'))) return;
     const sk = bestSkill(c, o.skills);
     const target = c.stats[o.stat] + (sk ? sk[1] : 0);
-    const watched = xt3In(o.room);
+    const watched = xt3In(S.chars[id].loc) && currentLevel() === 1;
     const rr = watched ? [d100(), d100()] : [d100()];
     const rks = rr.map(x => evalCheck(x, target)); const wi = watched ? (rks[0] <= rks[1] ? 0 : 1) : 0;
     const r = rr[wi]; const rank = rks[wi]; const ok = rank >= 2;
-    if (watched) await gmNote(`ДРОН ХТ3 бачив, як ${c.name} працює над «${o.title}» у ${o.room}.`, true);
-    UI.lastRoll = { big: pad2(r), label: ok ? 'ПРОГРЕС' : 'НЕ ВДАЛОСЯ', rank, sub: `${o.title}: Інтелект${sk ? ' + ' + sk[0] : ''} = ${target}` };
+    if (watched) await gmNote(`ДРОН ХТ3 бачив, як ${c.name} працює над «${o.title}» у ${S.chars[id].loc}.`, true);
+    UI.lastRoll = { big: pad2(r), label: ok ? 'ПРОГРЕС' : 'НЕ ВДАЛОСЯ', rank, sub: `${o.title}: ${STAT_LABELS[o.stat]}${sk ? ' + ' + sk[0] : ''} = ${target}` };
     if (ok) {
       const n = ((S.goals || {})[o.id] || 0) + (rank === 3 ? 2 : 1);
       await store.update('game/goals', { [o.id]: Math.min(n, o.need) });
       await logPush(`${o.title}: прогрес ${Math.min(n, o.need)}/${o.need}${rank === 3 ? ' (критичний успіх)' : ''}`, 'good', id);
     } else {
       await store.update(`game/chars/${id}`, { stress: clamp((st.stress || 2) + 1, st.minStress || 2, 20) });
-      await gmNote(`ПРОВАЛ: робота над ціллю «${o.title}» у ${o.room}. Ґрета могла помітити.`, true);
+      await gmNote(`ПРОВАЛ: робота над ціллю «${o.title}» у ${S.chars[id].loc}.`, true);
       if (rank === 0) UI.panicPrompt = true;
       toast('Не вийшло. +1 Стрес. Ґрета могла це помітити.');
     }
@@ -1631,11 +1727,13 @@ const actions = {
   rcClose() { clearTimeout(UI.rcT); const el = document.getElementById('rcut'); if (el) el.remove(); },
   async rcTest() {
     const ev = ROUND_EVENTS[1];
+    const lvl = +Object.keys(THREAT_STAGES)[0]; const sg = THREAT_STAGES[lvl];
+    const gl = GRETA_LINES[GRETA_LINES.length > 2 ? 2 : 1];
     await store.update('game/state', { roundCut: { ts: Date.now(), round: 0, slides: [
-      { id: 't3', title: `ЗАГРОЗА 3 / ${CAMPAIGN.threatMax}`, text: THREAT_STAGES[3].text, kind: 'bad' },
-      { id: ev.id, title: 'КІНЕЦЬ КОЛА (ТЕСТ)', text: ev.text, kind: 'event' },
-      { id: 'lock', title: 'ҐРЕТА ЗАЧИНЯЄ ДВЕРІ', text: 'A2 · Столова і спортзал — закрито до кінця наступного кола.', kind: 'bad' },
-      { id: 'greta', title: 'ҐРЕТА', text: GRETA_LINES[1][1][0], kind: 'greta' }] } });
+      { id: `t${lvl}`, img: sg.img || null, title: `${CAMPAIGN.threatLabel} ${lvl} / ${CAMPAIGN.threatMax}`, text: sg.text, kind: 'bad' },
+      { id: ev.id, img: ev.img || null, title: 'КІНЕЦЬ КОЛА (ТЕСТ)', text: ev.text, kind: 'event' },
+      ...(currentLevel() === 1 ? [{ id: 'lock', title: 'ҐРЕТА ЗАЧИНЯЄ ДВЕРІ', text: 'A2 · Столова і спортзал — закрито до кінця наступного кола.', kind: 'bad' }] : []),
+      { id: 'greta', img: gl[2] === 'КВІТКА' ? 'assets/rooms/P7.jpg?v=202611291253' : null, title: gl[2] || 'ҐРЕТА', text: gl[1][0], kind: 'greta' }] } });
     toast('Тестову кат-сцену показано гравцям', true);
   },
   async rcReplay() { const rc = ST().roundCut; if (rc) await store.update('game/state/roundCut', { ts: Date.now() }); },
@@ -1648,7 +1746,7 @@ const actions = {
     catch (e) { $('#joinErr').textContent = e.message; }
   },
   async gmLogout() { await store.signOut(); location.reload(); },
-  gmSel(el) { UI.gmSel = UI.gmSel === el.dataset.id ? null : el.dataset.id; UI.imgIdx = 0; renderMain(true); renderCrew(); },
+  gmSel(el) { UI.gmSel = UI.gmSel === el.dataset.id ? null : el.dataset.id; UI.imgIdx = 0; UI.mapKind = null; renderMain(true); renderCrew(); },
   async o2(el) { await store.update('game/state', { o2: clamp((S.state.o2 ?? O2_START) + +el.dataset.d, 0, 999) }); },
   async o2set() { await store.update('game/state', { o2: O2_START }); },
   async mode(el) { await store.update('game/state', { mode: el.dataset.m }); },
@@ -1700,16 +1798,17 @@ const actions = {
     const order = seatedOrder();
     if (!order.length) return toast('Ще ніхто не сів за стіл.');
     await store.remove('game/goals');
-    await store.update('game/state', { robots: Object.fromEntries(ROBOTS.filter(r => r.start && !r.minThreat).map(r => [r.id, { loc: r.start }])), phase: 'play', round: 1, threat: 0, locks: null, tempLocks: null, proposal: null, autopilot: ST().autopilot ?? true,
+    const keepRb = Object.fromEntries(Object.entries(ST().robots || {}).filter(([k]) => (ROBOT_BY_ID[k] || {}).manual));
+    await store.update('game/state', { robots: { ...keepRb, ...Object.fromEntries(ROBOTS.filter(r => r.start && !r.minThreat).map(r => [r.id, { loc: r.start }])) }, phase: 'play', round: 1, threat: 0, locks: null, tempLocks: null, proposal: null, autopilot: ST().autopilot ?? true,
       turnSec: ST().turnSec || CAMPAIGN.turnSec, engine: UI.tabId, paused: false, endText: null });
-    await store.push('game/log', { uid: store.uid, who: 'Ґрета', text: 'Коло 1. Усі системи в нормі. Відпочивайте.', kind: 'greta' });
+    await store.push('game/log', { uid: store.uid, who: 'Ґрета', text: currentLevel() === 2 ? 'Коло 1. За бортом невідомий біологічний об\'єкт. Рекомендую обережність.' : 'Коло 1. Усі системи в нормі. Відпочивайте.', kind: 'greta' });
     await startTurn(order[0]);
   },
   async campStop() { await store.update('game/state', { phase: 'setup', turn: null, proposal: null }); },
   async threat(el) {
     const was = threatLevel(); const now = clamp(was + +el.dataset.d, 0, CAMPAIGN.threatMax);
     await store.update('game/state', { threat: now });
-    if (now > was && THREAT_STAGES[now]) await store.push('game/log', { uid: store.uid, who: `Загроза ${now}`, text: THREAT_STAGES[now].text, kind: 'bad' });
+    if (now > was && THREAT_STAGES[now]) await store.push('game/log', { uid: store.uid, who: `${currentLevel() === 2 ? 'Подих' : 'Загроза'} ${now}`, text: THREAT_STAGES[now].text, kind: 'bad' });
   },
   async deal() {
     await store.update('game/state', { threat: clamp(threatLevel() - 2, 0, CAMPAIGN.threatMax) });
@@ -1773,6 +1872,8 @@ document.addEventListener('change', async e => {
   if (e.target.matches && e.target.matches('select[data-gmview]')) {
     UI.gmSel = null; UI.gmView = e.target.value; UI.imgIdx = 0; renderMain(true); renderCrew(); return;
   }
+  const rs = e.target.closest && e.target.closest('select[data-rmove]');
+  if (rs) { try { await store.update('game/state/robots', { [rs.dataset.rmove]: rs.value ? { loc: rs.value } : null }); } catch (err) { toast('Помилка: ' + err.message); } return; }
   const sel = e.target.closest && e.target.closest('select[data-move]');
   if (!sel) return;
   try { await store.update(`game/chars/${sel.dataset.move}`, { loc: sel.value }); }

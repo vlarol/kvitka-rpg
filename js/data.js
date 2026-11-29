@@ -93,12 +93,18 @@ const ACCESS = {
   A6: ['elis', 'leo'], D4: ['leo'], OUT: ['aizek', 'elis', 'leo']
 };
 const HARD = ['A3', 'D4', 'B4'];
-for (const r of ROOMS) {
-  r.access = ACCESS[r.id] || 'all';
-  r.hard = HARD.includes(r.id);
-  if (r.id === 'OUT') r.needFrom = 'D3';
-  r.imgs = (r.imgs || []).map(f => `assets/rooms/${f}.jpg?v=202611221511`);   // ?v= оновлює tools/bump.sh, щоб браузер узяв нову картинку
+// Готує кімнату: доступ, картинки, точку для фішок. Використовується і для рівня 2 (js/level2.js).
+export function prepRoom(r, access, hard) {
+  r.access = access[r.id] || 'all';
+  r.hard = hard.includes(r.id);
+  r.map = r.map || 'ship';
+  r.imgs = (r.imgs || []).map(f => f.includes('/') ? f : `assets/rooms/${f}.jpg?v=202611291253`);   // ?v= оновлює tools/bump.sh, щоб браузер узяв нову картинку
   if (!r.anchor) { const [l, t, w, h] = r.rects[0]; r.anchor = [l + w / 2, t + h / 2]; }
+  return r;
+}
+for (const r of ROOMS) {
+  prepRoom(r, ACCESS, HARD);
+  if (r.id === 'OUT') r.needFrom = 'D3';
 }
 export const ROOM_BY_ID = Object.fromEntries(ROOMS.map(r => [r.id, r]));
 

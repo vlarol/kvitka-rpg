@@ -5,8 +5,15 @@ export const CAMPAIGN = {
   title: 'Ґрета перебирає контроль',
   threatMax: 10,
   turnSec: 180,        // таймер ходу за замовчуванням
-  apPerTurn: 3
+  apPerTurn: 3,
+  threatLabel: 'КОНТРОЛЬ ҐРЕТИ',
+  o2: true,                    // показувати кисень і програвати, коли він скінчиться
+  day: 'STS-187 · ДЕНЬ 547',
+  loseEnding: null             // id фіналу з ENDINGS, коли шкала дійде до максимуму (null — стандартний)
 };
+
+// Фінали, які ведучий обирає кнопкою (на рівні 1 — немає, перемога/поразка рахуються самі).
+export const ENDINGS = [];
 
 // Що Ґрета робить, коли шкала загрози досягає рівня. locks — кімнати, які вона закриває для ВСІХ.
 export const THREAT_STAGES = {
@@ -67,4 +74,4 @@ export const INTRO_SLIDES = ['01', '02', '03', '04', '05', '06', '07'].map(n => 
 // Кат-сцени кола: картинка assets/scenes/<id>.jpg (якщо її немає — показується темна картка з кільцем Ґрети).
 // id: t2…t10 — стадії загрози, e01…e10 — події кола, lock — Ґрета зачиняє кімнату, greta — репліка Ґрети,
 // win / lose / o2out — фінали.
-export const sceneImg = id => `assets/scenes/${id}.jpg?v=202611221511`;
+export const sceneImg = id => `assets/scenes/${id}.jpg?v=202611291253`;

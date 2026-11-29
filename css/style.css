@@ -782,3 +782,20 @@ html.mobile .music-btn { bottom: auto; top: 54px; right: 8px; }
 .item-where span { font: 500 11px var(--mono); padding: 2px 6px; border: 1px solid var(--line); color: var(--muted); }
 .item-where span b { color: var(--orange); font-weight: 600; }
 .item-where span.found { opacity: .45; text-decoration: line-through; }
+
+/* ---------- рівень 2: планета ---------- */
+.map.planet { aspect-ratio: 1672 / 941; }
+.mapkinds { display: flex; gap: 6px; margin-bottom: 8px; }
+.mapkinds .tog { flex: none; }
+html.mobile .player .mapcol:has(.map) .mapkinds { position: sticky; left: 0; width: calc(100vw - 12px); z-index: 4; }
+html.mobile .player .mapkinds .tog { flex: 1; min-height: 36px; }
+.objectives { position: absolute; left: 16px; top: 76px; z-index: 5; max-width: 46%; display: flex; flex-direction: column; gap: 8px; }
+.objectives .objective { position: static; max-width: none; }
+@media (max-width: 760px) { .objectives { max-width: 70%; top: 64px; } }
+html.mobile .player .objectives { top: 66px; left: 10px; max-width: 76%; }
+html.mobile .player .objectives .objective { top: auto; left: auto; max-width: none; padding: 8px 10px; }
+.loc.nofigs .objectives { opacity: .25; }
+.endings { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.robot-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.robot-row select { max-width: 60%; }
+.watchside .map.planet { width: 100%; margin-left: 0; }
